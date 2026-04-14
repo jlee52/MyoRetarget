@@ -1,0 +1,43 @@
+<?xml version="1.0" ?>
+<mujoco model="MyoLeg for Motion Retargeting">
+<!--
+    This XML includes the full MyoLeg model from MyoSuite's simhive.
+    Prerequisite: myosuite's simhive/myo_sim must be populated.
+    The SIMHIVE_PATH must be set correctly for your installation.
+
+    Default assumes: myosuite is a sibling directory to MyoRetarget in
+    the same workspace, e.g.:
+        workspace/
+            MyoRetarget/
+            myosuite/
+-->
+
+    <include file="../../../myosuite/myosuite/simhive/myo_sim/torso/assets/myotorso_rigid_assets.xml"/>
+    <include file="../../../myosuite/myosuite/simhive/myo_sim/leg/assets/myolegs_tendon.xml"/>
+    <include file="../../../myosuite/myosuite/simhive/myo_sim/leg/assets/myolegs_muscle.xml"/>
+    <include file="../../../myosuite/myosuite/simhive/myo_sim/leg/assets/myolegs_assets.xml"/>
+    <compiler meshdir='../../../myosuite/myosuite/simhive/myo_sim/' texturedir='../../../myosuite/myosuite/simhive/myo_sim/'/>
+
+    <visual>
+        <headlight ambient=".5 .5 .5" diffuse="0.5 0.5 0.5" specular="0.5 0.5 0.5"/>
+        <global offwidth="1920" offheight="1080"/>
+    </visual>
+
+    <worldbody>
+        <light directional="true" diffuse=".5 .5 .5" specular="0.25 0.25 0.25" pos="0 -3 3" dir="0 1 -1" castshadow="true"/>
+        <geom name="floor" type="plane" size="10 10 0.001" rgba="0.75 0.82 0.85 1" conaffinity="1" contype="1"/>
+
+        <body name="root" pos="0 0 1" euler="0 0 -1.57">
+            <light directional="false" diffuse=".25 .25 .25" specular="0.25 0.25 0.25" pos="3 0 2" dir="-1 0 -1" mode="trackcom"/>
+            <camera name="side_view" pos="4 0 1.85" xyaxes="0 1 0 -1 0 2" mode="trackcom"/>
+            <include file="../../../myosuite/myosuite/simhive/myo_sim/torso/assets/myotorso_rigid_chain.xml"/>
+            <include file="../../../myosuite/myosuite/simhive/myo_sim/leg/assets/myolegs_chain.xml"/>
+            <freejoint name="root"/>
+        </body>
+    </worldbody>
+
+    <keyframe>
+        <key qpos='0 0 .92 0.707388 0 0 -0.706825 0.161153 -0.0279385 -0.041886 0.00247908 0.00101098 0.461137 0.0275069 0.136817 0.334 -0.00117055 -0.000125295 -0.0302192 0.0395202 -0.194029 0.161153 -0.0279385 -0.041886 0.00247908 0.00101098 0.461137 0.0275069 0.136817 0.334 -0.00117055 -0.000125295 -0.0302192 0.0395202 -0.194029'/>
+    </keyframe>
+
+</mujoco>
