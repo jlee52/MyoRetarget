@@ -1,8 +1,28 @@
 # MyoRetarget
 
-SMPL-X to MyoLeg musculoskeletal motion retargeting.
+SMPL-X to musculoskeletal model motion retargeting.
 
-Retargets human motion capture data (AMASS dataset, SMPL-X format) to the MyoLeg biomechanical model (MyoSuite) using position-dominant inverse kinematics with per-subject bone-chain scaling.
+Retargets human motion capture data (AMASS dataset, SMPL-X format) to musculoskeletal biomechanical models using position-dominant inverse kinematics with per-subject bone-chain scaling.
+
+## Supported Models
+
+| Model | Bodies | DOFs | Muscles | Source |
+|---|---|---|---|---|
+| **MyoLeg** | 16 | 34 | 80 | MyoSuite |
+| **MyoFullBody** | 102 | 128 | 416 | MuscleMimic |
+
+### Error Metrics
+
+Evaluated on 2 AMASS walking motions (KIT dataset, 2 subjects). Weights optimized using combined score: E_g-mpjpe + 0.5*E_mpjpe + 0.3*E_vel + 0.2*E_acc.
+
+| Metric | MyoLeg | MyoFullBody | Description |
+|---|---|---|---|
+| E_g-mpjpe (mm) | 52.6 | 18.5 | Global mean per joint position error |
+| E_mpjpe (mm) | 75.6 | 38.7 | Root-relative mean per joint position error |
+| E_vel (mm/frame) | 19.3 | 19.6 | Mean per joint velocity |
+| E_acc (mm/frame^2) | 9.4 | 9.6 | Mean per joint acceleration |
+
+MyoLeg's higher E_g-mpjpe is dominated by the pelvis/torso error (rigid torso, no spine joints). MyoFullBody benefits from the articulated spine (18 lumbar joints) and full arm chain which allows better whole-body tracking. Both models have similar velocity and acceleration profiles, indicating smooth retargeted motion.
 
 ## Features
 
@@ -10,21 +30,27 @@ Retargets human motion capture data (AMASS dataset, SMPL-X format) to the MyoLeg
 - Adaptive per-subject bone-chain scaling from SMPL-X body shape
 - Per-frame ground contact correction (prevents penetration)
 - Dual foot targets (toes + synthesized heel)
+- Spine chain scaling for fullbody model
 - MuJoCo viewer with reference marker overlay and video recording
-- MPJPE: 17.5mm on AMASS walking motions
+- Clean rendering: black background, plain floor, no skybox/haze
 
 ## Prerequisites
 
-1. **MyoSuite simhive** (MyoLeg model files):
+1. **MyoSuite simhive** (for MyoLeg):
 ```bash
 cd /path/to/myosuite
 git submodule update --init myosuite/simhive/myo_sim
 ```
 
-2. **SMPL-X body models** (download from https://smpl-x.is.tue.mpg.de/):
+2. **MuscleMimic models** (for MyoFullBody):
+```bash
+# musclemimic_models repo should be a sibling directory
+```
+
+3. **SMPL-X body models** (download from https://smpl-x.is.tue.mpg.de/):
 Place in `assets/body_models/smplx/` (SMPLX_NEUTRAL.pkl, etc.)
 
-3. **AMASS motion data** (download from https://amass.is.tue.mpg.de/):
+4. **AMASS motion data** (download from https://amass.is.tue.mpg.de/):
 Any `.npz` file in SMPL-X format.
 
 ## Installation
@@ -39,19 +65,24 @@ pip install -e ".[dev]"
 ## Quick Start
 
 ```bash
-# Visualize retargeting
-python scripts/retarget.py \
+# MyoLeg (lower body)
+python scripts/retarget.py --model myoleg \
   --motion_file /path/to/motion.npz \
   --body_model_path /path/to/body_models
 
-# Save retargeted motion
-python scripts/retarget.py \
+# MyoFullBody (whole body)
+python scripts/retarget.py --model myofullbody \
+  --motion_file /path/to/motion.npz \
+  --body_model_path /path/to/body_models
+
+# Save output
+python scripts/retarget.py --model myofullbody \
   --motion_file /path/to/motion.npz \
   --body_model_path /path/to/body_models \
   --save_path output.pkl
 
-# Record video (1920x1080)
-python scripts/retarget.py \
+# Record video
+python scripts/retarget.py --model myofullbody \
   --motion_file /path/to/motion.npz \
   --body_model_path /path/to/body_models \
   --record_video
@@ -69,18 +100,23 @@ smplx_data, body_model, smplx_output, height = load_smplx_file(
 )
 frames, fps = get_smplx_frames(smplx_data, body_model, smplx_output)
 
-# Initialize retargeter
+# MyoLeg (lower body)
 retargeter = MyoLegRetargeter(actual_human_height=height)
 retargeter.adapt_scale_to_human(body_model, smplx_data)
-
-# Retarget single frame
-qpos = retargeter.retarget(frames[0])
-
-# Retarget full motion
 result = retargeter.retarget_motion(frames)
+
+# MyoFullBody (whole body)
+retargeter = MyoLegRetargeter(
+    xml_path="path/to/myofullbody.xml",
+    ik_config_path="myoretarget/config/smplx_to_myofullbody.json",
+    actual_human_height=height,
+)
+retargeter.adapt_scale_to_human(body_model, smplx_data)
+result = retargeter.retarget_motion(frames)
+
 # result["root_pos"]: (N, 3)
 # result["root_rot"]: (N, 4) xyzw
-# result["dof_pos"]:  (N, 28)
+# result["dof_pos"]:  (N, ndof)
 ```
 
 ## Output Format
@@ -90,20 +126,40 @@ result = retargeter.retarget_motion(frames)
     "fps": 30,
     "root_pos": ndarray (N, 3),   # pelvis XYZ
     "root_rot": ndarray (N, 4),   # quaternion xyzw
-    "dof_pos":  ndarray (N, 28),  # joint angles
+    "dof_pos":  ndarray (N, ndof),# joint angles (28 for MyoLeg, 122 for MyoFullBody)
 }
 ```
 
-DOF order per leg (R then L): hip_flexion, hip_adduction, hip_rotation,
-knee_translation2, knee_translation1, knee_angle, knee_rotation2,
-knee_rotation3, ankle_angle, subtalar_angle, mtp_angle,
-patella_beta_translation2, patella_beta_translation1, patella_beta_rotation1.
+## Joint Mappings
 
-## MyoLeg XML Path
+### MyoLeg (SMPL-X to MyoSuite)
 
-The default XML (`myoretarget/assets/myoleg_mocap.xml`) expects MyoSuite's simhive
-at `../../../../myosuite/` relative to the XML. Override with `--xml_path` if your
-directory layout differs.
+| SMPL-X | MyoLeg Body | Weight |
+|---|---|---|
+| pelvis | pelvis | 100 |
+| spine3 | torso | 5 pos / 30 rot |
+| hips | femur_l/r | 75 |
+| knees | tibia_l/r | 75 |
+| ankles | talus_l/r | 300 |
+| feet | toes_l/r | 150 |
+| heels | calcn_l/r | 25 |
+
+### MyoFullBody (SMPL-X to MuscleMimic)
+
+| SMPL-X | MyoFullBody Body | Weight |
+|---|---|---|
+| pelvis | pelvis | 100 |
+| spine3 | torso | 50 |
+| head | head | 50 |
+| collars | clavicle_l/r | 25 |
+| shoulders | humerus_l/r | 200 |
+| elbows | ulna_l/r | 200 |
+| wrists | lunate_l/r | 200 |
+| hips | femur_l/r | 100 |
+| knees | tibia_l/r | 100 |
+| ankles | talus_l/r | 300 |
+| feet | toes_l/r | 150 |
+| heels | calcn_l/r | 25 |
 
 ## Tests
 
@@ -121,26 +177,48 @@ pytest tests/ -v
 ## Architecture
 
 ```
-myoretarget/
-    core/
-        retargeter.py      # MyoLegRetargeter: IK solver with MyoLeg adaptations
-        smplx_loader.py    # SMPL-X data loading and FPS alignment
-        viewer.py          # MuJoCo viewer with reference overlay
-    config/
-        smplx_to_myoleg.json  # IK weights and joint mappings
+MyoRetarget/
+    myoretarget/
+        core/
+            retargeter.py        # MyoLegRetargeter: IK solver with biomechanical adaptations
+            smplx_loader.py      # SMPL-X data loading and FPS alignment
+            viewer.py            # MuJoCo viewer with reference overlay + video
+        config/
+            smplx_to_myoleg.json       # MyoLeg IK weights and joint mappings
+            smplx_to_myofullbody.json  # MyoFullBody IK weights and joint mappings
     assets/
-        myoleg_mocap.xml      # Standalone MyoLeg MuJoCo scene
+        myoleg/
+            myoleg_mocap.xml           # Standalone MyoLeg MuJoCo scene
+        myofullbody/
+            myofullbody_mocap.xml      # Standalone MyoFullBody MuJoCo scene
+    scripts/
+        retarget.py              # CLI entry point
+    tests/
+        test_retargeter.py       # Retargeter tests
+        test_smplx_loader.py     # SMPL-X loader tests
 ```
 
-See [DOC_MYOLEG.md](DOC_MYOLEG.md) for detailed technical documentation.
+See [DOC_MYOLEG.md](DOC_MYOLEG.md) for detailed technical documentation on the MyoLeg retargeting pipeline.
+
+## Key Adaptations from Standard GMR
+
+This project builds on concepts from [GMR (General Motion Retargeting)](https://github.com/YanjieZe/GMR) but reimplements the IK pipeline for biomechanical models:
+
+1. **Position-dominant IK** — oblique joint axes make rotation offsets unreliable
+2. **Bone-chain scaling** — preserves segment lengths per-subject regardless of pose
+3. **Per-frame ground contact** — prevents penetration without canceling jumps
+4. **Dual foot targets** — toes + synthesized heel for flatter foot placement
+5. **Joint limit clamping** — handles non-zero-inclusive ranges (patella joints)
+6. **First-frame root initialization** — prevents IK divergence from wrong starting pose
+7. **Spine chain scaling** — separate pelvis→spine3→head chain for fullbody model
 
 ## Dependencies
 
-| Package | Purpose | Required by |
-|---|---|---|
-| mujoco | Physics engine, FK, visualization | Core |
-| mink | Differential IK solver | Core |
-| smplx | SMPL-X body model | Data loading |
-| torch | Tensor operations for SMPL-X | Data loading |
-| scipy | Rotation math (Slerp, euler) | Core |
-| imageio | Video recording | Viewer (optional) |
+| Package | Purpose |
+|---|---|
+| mujoco | Physics engine, FK, visualization |
+| mink | Differential IK solver |
+| smplx | SMPL-X body model |
+| torch | Tensor operations for SMPL-X |
+| scipy | Rotation math (Slerp, euler) |
+| imageio | Video recording (optional) |

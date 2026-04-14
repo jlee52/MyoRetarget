@@ -22,8 +22,10 @@ def main():
     parser.add_argument("--motion_file", required=True, help="Path to AMASS .npz file")
     parser.add_argument("--body_model_path", default=None,
                         help="Path to SMPL-X body models directory")
-    parser.add_argument("--xml_path", default=None, help="Path to MyoLeg MuJoCo XML")
-    parser.add_argument("--ik_config_path", default=None, help="Path to IK config JSON")
+    parser.add_argument("--model", default="myoleg", choices=["myoleg", "myofullbody"],
+                        help="Target model: myoleg (legs only) or myofullbody (whole body)")
+    parser.add_argument("--xml_path", default=None, help="Path to MuJoCo XML (auto-detected from --model)")
+    parser.add_argument("--ik_config_path", default=None, help="Path to IK config JSON (auto-detected from --model)")
     parser.add_argument("--save_path", default=None, help="Save retargeted motion to pickle")
     parser.add_argument("--loop", action="store_true", help="Loop the motion")
     parser.add_argument("--record_video", action="store_true", help="Record video")
@@ -48,13 +50,34 @@ def main():
                 "or place them in assets/body_models/smplx/"
             )
 
+    # Resolve model-specific paths
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    asset_dir = os.path.join(script_dir, "..", "assets")
+    config_dir = os.path.join(script_dir, "..", "myoretarget", "config")
+
+    model_defaults = {
+        "myoleg": {
+            "xml": os.path.join(asset_dir, "myoleg", "myoleg_mocap.xml"),
+            "config": os.path.join(config_dir, "smplx_to_myoleg.json"),
+        },
+        "myofullbody": {
+            "xml": os.path.join(script_dir, "..", "..", "musclemimic_models",
+                                "musclemimic_models", "model", "body", "myofullbody.xml"),
+            "config": os.path.join(config_dir, "smplx_to_myofullbody.json"),
+        },
+    }
+    if args.xml_path is None:
+        args.xml_path = model_defaults[args.model]["xml"]
+    if args.ik_config_path is None:
+        args.ik_config_path = model_defaults[args.model]["config"]
+
     # Load SMPL-X data
     print(f"Loading {args.motion_file}...")
     smplx_data, body_model, smplx_output, human_height = load_smplx_file(
         args.motion_file, args.body_model_path
     )
     frames, fps = get_smplx_frames(smplx_data, body_model, smplx_output, tgt_fps=30)
-    print(f"Subject height: {human_height:.3f}m, Frames: {len(frames)}, FPS: {fps:.1f}")
+    print(f"Model: {args.model}, Subject height: {human_height:.3f}m, Frames: {len(frames)}, FPS: {fps:.1f}")
 
     # Initialize retargeter
     retargeter = MyoLegRetargeter(
@@ -71,7 +94,7 @@ def main():
         if args.record_video:
             os.makedirs("videos", exist_ok=True)
             basename = os.path.splitext(os.path.basename(args.motion_file))[0]
-            video_path = f"videos/myoleg_{basename}.mp4"
+            video_path = f"videos/{args.model}_{basename}.mp4"
         viewer = RetargetViewer(
             xml_path=retargeter.xml_path,
             motion_fps=fps,

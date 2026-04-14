@@ -199,19 +199,58 @@ class MyoLegRetargeter:
             bid = mj.mj_name2id(self.model, mj.mjtObj.mjOBJ_BODY, name)
             return rest_data.xpos[bid].copy()
 
-        # SMPL-X joint indices: 0=pelvis, 1=left_hip, 2=right_hip,
-        # 4=left_knee, 5=right_knee, 7=left_ankle, 8=right_ankle,
-        # 10=left_foot, 11=right_foot
+        # SMPL-X joint indices:
+        #   0=pelvis, 1=left_hip, 2=right_hip, 3=spine1,
+        #   4=left_knee, 5=right_knee, 6=spine2,
+        #   7=left_ankle, 8=right_ankle, 9=spine3,
+        #   10=left_foot, 11=right_foot, 12=neck,
+        #   13=left_collar, 14=right_collar, 15=head,
+        #   16=left_shoulder, 17=right_shoulder,
+        #   18=left_elbow, 19=right_elbow,
+        #   20=left_wrist, 21=right_wrist
+
+        # Define chain links: (smplx_parent, smplx_child, joint_idx_parent, joint_idx_child, robot_parent, robot_child)
         chain_links = [
-            ("pelvis",      "right_hip",   0, 2, "pelvis",  "femur_r"),
-            ("right_hip",   "right_knee",  2, 5, "femur_r", "tibia_r"),
-            ("right_knee",  "right_ankle", 5, 8, "tibia_r", "talus_r"),
-            ("right_ankle", "right_foot",  8,11, "talus_r", "toes_r"),
-            ("pelvis",      "left_hip",    0, 1, "pelvis",  "femur_l"),
-            ("left_hip",    "left_knee",   1, 4, "femur_l", "tibia_l"),
-            ("left_knee",   "left_ankle",  4, 7, "tibia_l", "talus_l"),
-            ("left_ankle",  "left_foot",   7,10, "talus_l", "toes_l"),
+            # Lower body
+            ("pelvis",       "right_hip",      0,  2, "pelvis",    "femur_r"),
+            ("right_hip",    "right_knee",     2,  5, "femur_r",   "tibia_r"),
+            ("right_knee",   "right_ankle",    5,  8, "tibia_r",   "talus_r"),
+            ("right_ankle",  "right_foot",     8, 11, "talus_r",   "toes_r"),
+            ("pelvis",       "left_hip",       0,  1, "pelvis",    "femur_l"),
+            ("left_hip",     "left_knee",      1,  4, "femur_l",   "tibia_l"),
+            ("left_knee",    "left_ankle",     4,  7, "tibia_l",   "talus_l"),
+            ("left_ankle",   "left_foot",      7, 10, "talus_l",   "toes_l"),
         ]
+
+        # Spine: only scale pelvis->spine3(torso) and spine3->head
+        # Don't chain-scale intermediate spine joints (spine1/spine2)
+        # because SMPL-X spine segments don't correspond to individual lumbar levels.
+        # Intermediate spine targets use fallback (root-offset) scaling.
+        spine_links = [
+            ("pelvis",  "spine3",  0,  9, "pelvis",  "torso"),
+            ("spine3",  "head",    9, 15, "torso",   "head"),
+        ]
+        for link in spine_links:
+            robot_child = link[5]
+            if mj.mj_name2id(self.model, mj.mjtObj.mjOBJ_BODY, robot_child) >= 0:
+                chain_links.append(link)
+
+        # Upper body links (only add if robot has these bodies)
+        # SMPL-X: 16=left_shoulder, 17=right_shoulder,
+        #         18=left_elbow, 19=right_elbow, 20=left_wrist, 21=right_wrist
+        # Upper body links: only scale arm segments (shoulder->elbow->wrist),
+        # NOT spine3->shoulder (which has very different kinematic paths in
+        # SMPL-X vs MyoFullBody). Shoulder position comes from SMPL-X directly.
+        upper_body_links = [
+            ("right_shoulder", "right_elbow",   17, 19, "humerus_r", "ulna_r"),
+            ("right_elbow",    "right_wrist",   19, 21, "ulna_r",    "lunate_r"),
+            ("left_shoulder",  "left_elbow",    16, 18, "humerus_l", "ulna_l"),
+            ("left_elbow",     "left_wrist",    18, 20, "ulna_l",    "lunate_l"),
+        ]
+        for link in upper_body_links:
+            robot_child = link[5]
+            if mj.mj_name2id(self.model, mj.mjtObj.mjOBJ_BODY, robot_child) >= 0:
+                chain_links.append(link)
 
         self._bone_scales = {}
         for sp, sc, si_p, si_c, rp, rc in chain_links:
@@ -227,10 +266,25 @@ class MyoLegRetargeter:
         self._calcn_offset_r = body_pos("calcn_r") - body_pos("talus_r")
         self._calcn_offset_l = body_pos("calcn_l") - body_pos("talus_l")
 
+        # Build kinematic chains
         self._bone_chains = [
             ["pelvis", "right_hip", "right_knee", "right_ankle", "right_foot"],
             ["pelvis", "left_hip", "left_knee", "left_ankle", "left_foot"],
         ]
+        # Add spine chain if robot has spine bodies
+        if mj.mj_name2id(self.model, mj.mjtObj.mjOBJ_BODY, "torso") >= 0:
+            self._bone_chains.append(
+                ["pelvis", "spine3", "head"]
+            )
+        # Add upper body chains if robot has arms
+        # Shoulder position uses fallback (root-offset) scaling, then
+        # elbow/wrist are chain-scaled from shoulder
+        if mj.mj_name2id(self.model, mj.mjtObj.mjOBJ_BODY, "humerus_r") >= 0:
+            self._bone_chains.extend([
+                ["right_shoulder", "right_elbow", "right_wrist"],
+                ["left_shoulder", "left_elbow", "left_wrist"],
+            ])
+
         self._use_chain_scaling = True
 
     # ------------------------------------------------------------------
@@ -246,15 +300,26 @@ class MyoLegRetargeter:
         scaled = {root_name: (scaled_root_pos, root_quat)}
 
         for chain in self._bone_chains:
+            # Ensure chain root is already scaled (fallback if not)
+            chain_root = chain[0]
+            if chain_root not in scaled and chain_root in human_data:
+                if chain_root in self.human_scale_table:
+                    offset = (human_data[chain_root][0] - root_pos) * self.human_scale_table[chain_root]
+                    scaled[chain_root] = (offset + scaled_root_pos, human_data[chain_root][1])
+                else:
+                    scaled[chain_root] = (human_data[chain_root][0], human_data[chain_root][1])
+
             for i in range(1, len(chain)):
                 parent_name = chain[i - 1]
                 child_name = chain[i]
+                if child_name not in human_data:
+                    break
                 bone_vector = human_data[child_name][0] - human_data[parent_name][0]
                 bone_scale = self._bone_scales.get(child_name, 1.0)
                 scaled_child_pos = scaled[parent_name][0] + bone_vector * bone_scale
                 scaled[child_name] = (scaled_child_pos, human_data[child_name][1])
 
-        # Fallback for bodies not in chains (e.g., spine3)
+        # Fallback for remaining bodies not in any chain
         for body_name in human_data:
             if body_name not in scaled and body_name in self.human_scale_table:
                 offset = (human_data[body_name][0] - root_pos) * self.human_scale_table[body_name]

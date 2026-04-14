@@ -61,6 +61,35 @@ class RetargetViewer:
         self.record_video = record_video
         mj.mj_step(self.model, self.data)
 
+        # Ensure offscreen buffer is large enough for video
+        self.model.vis.global_.offwidth = max(self.model.vis.global_.offwidth, video_width)
+        self.model.vis.global_.offheight = max(self.model.vis.global_.offheight, video_height)
+
+        # Clean up scene: remove skybox, set plain floor, neutral lighting
+        for i in range(self.model.ntex):
+            name = mj.mj_id2name(self.model, mj.mjtObj.mjOBJ_TEXTURE, i)
+            if name and "sky" in name.lower():
+                tex_adr = self.model.tex_adr[i]
+                tex_size = (self.model.tex_height[i] * self.model.tex_width[i] *
+                            (6 if self.model.tex_type[i] == mj.mjtTexture.mjTEXTURE_SKYBOX else 3))
+                self.model.tex_data[tex_adr:tex_adr + tex_size] = 200
+
+        # Set floor to plain color (remove checker texture)
+        for i in range(self.model.ngeom):
+            name = mj.mj_id2name(self.model, mj.mjtObj.mjOBJ_GEOM, i)
+            if name and name == "floor":
+                self.model.geom_rgba[i] = [0.75, 0.82, 0.85, 1.0]
+                self.model.geom_matid[i] = -1  # remove material (texture)
+
+        # Match myoleg_mocap visual style
+        self.model.vis.headlight.ambient[:] = [0.5, 0.5, 0.5]
+        self.model.vis.headlight.diffuse[:] = [0.5, 0.5, 0.5]
+        self.model.vis.headlight.specular[:] = [0.5, 0.5, 0.5]
+        self.model.vis.rgba.haze[:] = [1.0, 1.0, 1.0, 1.0]
+        self.model.vis.rgba.fog[:] = [0.0, 0.0, 0.0, 0.0]
+        self.model.vis.map.fogstart = 100.0
+        self.model.vis.map.fogend = 200.0
+
         self.viewer = mjv.launch_passive(
             model=self.model,
             data=self.data,
