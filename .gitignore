@@ -8,3 +8,5 @@ videos/
 *.pkl
 assets/body_models/
 assets/amass/
+assets/mocap/
+output
