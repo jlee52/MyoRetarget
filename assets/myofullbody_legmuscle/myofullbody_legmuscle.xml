@@ -1,17 +1,18 @@
 <?xml version="1.0" ?>
-<mujoco model="MyoFullBody for Motion Retargeting">
+<mujoco model="MyoFullBody with Leg Muscles Only">
 <!--
-    Standalone scene for fullbody retargeting using the MuscleMimic MyoFullBody model.
-    Prerequisite: musclemimic_models must be available as a sibling directory.
+    Full-body skeleton (same as MyoFullBody) with only lower-body muscles.
+    Upper body (torso, arms) has skeleton and geometry but no muscles/tendons.
+    80 leg muscle actuators + 80 leg tendons.
 -->
 
-    <include file="../../../musclemimic_models/musclemimic_models/model/torso/assets/myotorso_assets.xml"/>
-    <include file="../../../musclemimic_models/musclemimic_models/model/arm/assets/myoarm_bimanual_assets.xml"/>
-    <include file="../../../musclemimic_models/musclemimic_models/model/head/assets/myohead_simple_assets.xml"/>
-    <include file="../../../musclemimic_models/musclemimic_models/model/leg/assets/myolegs_assets.xml"/>
-    <include file="../../../musclemimic_models/musclemimic_models/model/leg/assets/myolegs_tendon.xml"/>
-    <include file="../../../musclemimic_models/musclemimic_models/model/leg/assets/myolegs_muscle.xml"/>
-    <compiler angle="radian" meshdir="../../../musclemimic_models/musclemimic_models/model" texturedir="../../../musclemimic_models/musclemimic_models/model"/>
+    <include file="myotorso_assets_nomuscle.xml"/>
+    <include file="myoarm_bimanual_assets_nomuscle.xml"/>
+    <include file="../myofullbody/model/head/assets/myohead_simple_assets.xml"/>
+    <include file="../myofullbody/model/leg/assets/myolegs_assets.xml"/>
+    <include file="../myofullbody/model/leg/assets/myolegs_tendon.xml"/>
+    <include file="../myofullbody/model/leg/assets/myolegs_muscle.xml"/>
+    <compiler angle="radian" meshdir="../myofullbody/model" texturedir="../myofullbody/model"/>
 
     <visual>
         <headlight ambient=".5 .5 .5" diffuse="0.5 0.5 0.5" specular="0.5 0.5 0.5"/>
@@ -23,8 +24,8 @@
         <geom name="floor" type="plane" size="10 10 0.001" rgba="0.75 0.82 0.85 1" conaffinity="1" contype="1"/>
 
         <body name="Full Body" pos="-.025 0.1 1">
-            <include file="../../../musclemimic_models/musclemimic_models/model/torso/assets/myotorso_bimanual_chain.xml"/>
-            <include file="../../../musclemimic_models/musclemimic_models/model/leg/assets/myolegs_chain.xml"/>
+            <include file="../myofullbody/model/torso/assets/myotorso_bimanual_chain.xml"/>
+            <include file="../myofullbody/model/leg/assets/myolegs_chain.xml"/>
             <freejoint name="root"/>
         </body>
     </worldbody>

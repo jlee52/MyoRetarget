@@ -118,6 +118,17 @@ def get_smplx_frames(smplx_data, body_model, smplx_output, tgt_fps: int = 30):
                 else:
                     global_rotations[f, j] = all_rotations[f, j]
 
+    # Convert global rotations to quaternions with sign continuity.
+    # Quaternion q and -q represent the same rotation, but sign flips
+    # cause discontinuities that break SLERP interpolation and IK.
+    global_quats = np.zeros((num_frames, num_body_joints, 4))  # wxyz
+    for j in range(num_body_joints):
+        for f in range(num_frames):
+            q = R.from_matrix(global_rotations[f, j]).as_quat(scalar_first=True)
+            if f > 0 and np.dot(q, global_quats[f - 1, j]) < 0:
+                q = -q  # flip to same hemisphere as previous frame
+            global_quats[f, j] = q
+
     # Interpolate positions (linear) and rotations (SLERP)
     frames = []
     for ti, t in enumerate(tgt_times):
@@ -132,9 +143,9 @@ def get_smplx_frames(smplx_data, body_model, smplx_output, tgt_fps: int = 30):
             name = JOINT_NAMES[j]
             # Interpolate position
             pos = (1 - alpha) * joints[i0, j] + alpha * joints[i1, j]
-            # Interpolate rotation via SLERP
-            r0 = R.from_matrix(global_rotations[i0, j])
-            r1 = R.from_matrix(global_rotations[i1, j])
+            # Interpolate global rotation via SLERP (using sign-continuous quats)
+            r0 = R.from_quat(global_quats[i0, j], scalar_first=True)
+            r1 = R.from_quat(global_quats[i1, j], scalar_first=True)
             if alpha < 1e-6:
                 rot = r0
             elif alpha > 1 - 1e-6:
@@ -144,7 +155,18 @@ def get_smplx_frames(smplx_data, body_model, smplx_output, tgt_fps: int = 30):
                 slerp = Slerp([0, 1], key_rots)
                 rot = slerp(alpha)
             quat = rot.as_quat(scalar_first=True)
-            frame[name] = (pos.copy(), quat)
+
+            # Interpolate local rotation via SLERP
+            lr0 = R.from_matrix(all_rotations[i0, j])
+            lr1 = R.from_matrix(all_rotations[i1, j])
+            if alpha < 1e-6:
+                local_rot = lr0
+            elif alpha > 1 - 1e-6:
+                local_rot = lr1
+            else:
+                local_rot = Slerp([0, 1], R.concatenate([lr0, lr1]))(alpha)
+
+            frame[name] = (pos.copy(), quat, local_rot.as_rotvec())
 
         frames.append(frame)
 

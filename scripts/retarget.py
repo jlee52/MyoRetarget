@@ -22,8 +22,11 @@ def main():
     parser.add_argument("--motion_file", required=True, help="Path to AMASS .npz file")
     parser.add_argument("--body_model_path", default=None,
                         help="Path to SMPL-X body models directory")
-    parser.add_argument("--model", default="myoleg", choices=["myoleg", "myofullbody"],
-                        help="Target model: myoleg (legs only) or myofullbody (whole body)")
+    parser.add_argument("--model", default="myoleg",
+                        choices=["myoleg", "myofullbody", "myofullbody_legmuscle"],
+                        help="Target model: myoleg (leg skeleton+muscles), "
+                             "myofullbody (fullbody skeleton+all muscles), "
+                             "myofullbody_legmuscle (fullbody skeleton+leg muscles only)")
     parser.add_argument("--xml_path", default=None, help="Path to MuJoCo XML (auto-detected from --model)")
     parser.add_argument("--ik_config_path", default=None, help="Path to IK config JSON (auto-detected from --model)")
     parser.add_argument("--save_path", default=None, help="Save retargeted motion to pickle")
@@ -57,12 +60,15 @@ def main():
 
     model_defaults = {
         "myoleg": {
-            "xml": os.path.join(asset_dir, "myoleg", "myoleg_mocap.xml"),
+            "xml": os.path.join(asset_dir, "myoleg", "myoleg.xml"),
             "config": os.path.join(config_dir, "smplx_to_myoleg.json"),
         },
         "myofullbody": {
-            "xml": os.path.join(script_dir, "..", "..", "musclemimic_models",
-                                "musclemimic_models", "model", "body", "myofullbody.xml"),
+            "xml": os.path.join(asset_dir, "myofullbody", "myofullbody.xml"),
+            "config": os.path.join(config_dir, "smplx_to_myofullbody.json"),
+        },
+        "myofullbody_legmuscle": {
+            "xml": os.path.join(asset_dir, "myofullbody_legmuscle", "myofullbody_legmuscle.xml"),
             "config": os.path.join(config_dir, "smplx_to_myofullbody.json"),
         },
     }
