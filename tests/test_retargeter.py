@@ -122,6 +122,8 @@ class TestBoneChainScaling:
         ]
         retargeter._calcn_offset_r = np.array([-0.01, 0.05, -0.04])
         retargeter._calcn_offset_l = np.array([-0.01, -0.05, -0.04])
+        retargeter._toes_offset_r = np.array([0.13, 0.01, -0.04])
+        retargeter._toes_offset_l = np.array([0.13, -0.01, -0.04])
 
         frame2 = _standing_frame()
         retargeter._update_targets(frame2)

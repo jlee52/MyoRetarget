@@ -33,16 +33,29 @@ def load_smplx_file(smplx_file: str, body_model_path: str):
     else:
         ext = "pkl"
 
+    # num_betas must match the data (AMASS uses 16, the smplx default is 10),
+    # otherwise the shape coefficients won't line up with the model's shapedirs.
+    num_frames = smplx_data["pose_body"].shape[0]
+    if "num_betas" in smplx_data.files:
+        num_betas = int(smplx_data["num_betas"])
+    else:
+        num_betas = smplx_data["betas"].shape[-1]
+
     body_model = smplx.create(
         body_model_path, "smplx", gender=gender, use_pca=False, ext=ext,
+        num_betas=num_betas,
     )
 
-    num_frames = smplx_data["pose_body"].shape[0]
+    # The model keeps its default batch_size=1, so betas auto-expands to
+    # num_frames inside the forward pass, but the default expression tensor
+    # does not. Pass an explicit per-frame expression to keep batch sizes
+    # aligned for the internal torch.cat([betas, expression]).
     smplx_output = body_model(
         betas=torch.tensor(smplx_data["betas"]).float().view(1, -1),
         global_orient=torch.tensor(smplx_data["root_orient"]).float(),
         body_pose=torch.tensor(smplx_data["pose_body"]).float(),
         transl=torch.tensor(smplx_data["trans"]).float(),
+        expression=torch.zeros(num_frames, body_model.num_expression_coeffs).float(),
         left_hand_pose=torch.zeros(num_frames, 45).float(),
         right_hand_pose=torch.zeros(num_frames, 45).float(),
         jaw_pose=torch.zeros(num_frames, 3).float(),

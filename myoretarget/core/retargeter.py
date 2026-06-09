@@ -358,6 +358,10 @@ class MyoLegRetargeter:
             bid = mj.mj_name2id(self.model, mj.mjtObj.mjOBJ_BODY, name)
             return rest_data.xpos[bid].copy()
 
+        def body_rot(name):
+            bid = mj.mj_name2id(self.model, mj.mjtObj.mjOBJ_BODY, name)
+            return rest_data.xmat[bid].reshape(3, 3).copy()
+
         # SMPL-X joint indices:
         #   0=pelvis, 1=left_hip, 2=right_hip, 3=spine1,
         #   4=left_knee, 5=right_knee, 6=spine2,
@@ -418,13 +422,22 @@ class MyoLegRetargeter:
                 print(f"[MyoRetarget] Bone scale {sp}->{sc}: {scale:.4f} "
                       f"(SMPLX={smplx_len:.4f}m -> robot={robot_len:.4f}m)")
 
-        # Store rest-pose foot offsets in WORLD frame.
-        # During synthesis, these are rotated by the pelvis yaw (heading)
-        # so the foot targets follow the character's walking direction.
+        # Store rest-pose foot offsets in WORLD frame (a flat foot) together
+        # with the talus rest orientation and body id. During synthesis the
+        # flat offset is rotated about Z only (keeping the foot flat on the
+        # ground) to match the heading the robot foot currently has. Taking
+        # the heading from the robot's own talus -- rather than the pelvis
+        # yaw -- makes the foot targets self-consistent with the leg pose
+        # regardless of the model's world base orientation, which is what
+        # prevents the subtalar joint from saturating during turns.
         self._calcn_offset_r = body_pos("calcn_r") - body_pos("talus_r")
         self._calcn_offset_l = body_pos("calcn_l") - body_pos("talus_l")
         self._toes_offset_r = body_pos("toes_r") - body_pos("talus_r")
         self._toes_offset_l = body_pos("toes_l") - body_pos("talus_l")
+        self._talus_rest_rot_r = R.from_matrix(body_rot("talus_r"))
+        self._talus_rest_rot_l = R.from_matrix(body_rot("talus_l"))
+        self._talus_bid_r = mj.mj_name2id(self.model, mj.mjtObj.mjOBJ_BODY, "talus_r")
+        self._talus_bid_l = mj.mj_name2id(self.model, mj.mjtObj.mjOBJ_BODY, "talus_l")
 
         # Store rest-pose bone vectors for high-scale segments.
         # Used to avoid amplifying SMPL-X noise by large scale factors.
@@ -512,32 +525,43 @@ class MyoLegRetargeter:
                 offset = (human_data[body_name][0] - root_pos) * self.human_scale_table[body_name]
                 scaled[body_name] = (offset + scaled_root_pos, human_data[body_name][1])
 
-        # Synthesize foot targets from ankle using rest-pose offsets
-        # rotated by pelvis yaw (heading). The foot targets follow the
-        # character's walking direction without being affected by the
-        # ankle orientation offset mismatch between SMPL-X and MSK.
-        root_name = self.human_root_name
-        if root_name in scaled:
-            root_quat = human_data[root_name][1]  # raw SMPL-X pelvis quat
-            # Extract yaw only (rotation around Z axis)
-            euler = R.from_quat(root_quat, scalar_first=True).as_euler('ZYX')
-            yaw_rot = R.from_euler('Z', euler[0])
-        else:
-            yaw_rot = R.identity()
-
+        # Synthesize foot targets from the ankle using the flat rest-pose
+        # offset, re-aimed to the heading the robot foot currently has.
+        # The heel/toe stay rigid and flat (offset rotated about world Z
+        # only), but their heading follows the robot talus -- read from the
+        # previous frame's solved configuration -- instead of the pelvis
+        # yaw. That keeps the targets consistent with the leg pose the IK
+        # actually produces, so the subtalar joint is never twisted to its
+        # limit, and it behaves identically across models regardless of each
+        # model's world base orientation.
         for side, ankle_name, toes_name, heel_name, toes_off, calcn_off in [
             ("r", "right_ankle", "right_foot", "right_heel",
              self._toes_offset_r, self._calcn_offset_r),
             ("l", "left_ankle", "left_foot", "left_heel",
              self._toes_offset_l, self._calcn_offset_l),
         ]:
-            if ankle_name in scaled:
-                ankle_pos = scaled[ankle_name][0]
-                ankle_quat = scaled[ankle_name][1]
-                rotated_toes_off = yaw_rot.apply(toes_off)
-                rotated_calcn_off = yaw_rot.apply(calcn_off)
-                scaled[toes_name] = (ankle_pos + rotated_toes_off, ankle_quat)
-                scaled[heel_name] = (ankle_pos + rotated_calcn_off, ankle_quat)
+            if ankle_name not in scaled:
+                continue
+            ankle_pos = scaled[ankle_name][0]
+            ankle_quat = scaled[ankle_name][1]
+
+            # Re-aim the flat foot to the robot foot's current heading.
+            bid = getattr(self, f"_talus_bid_{side}", -1)
+            rest_rot = getattr(self, f"_talus_rest_rot_{side}", None)
+            if bid >= 0 and rest_rot is not None:
+                cur_rot = R.from_matrix(
+                    self.configuration.data.xmat[bid].reshape(3, 3)
+                )
+                # Current world heading of the foot's toe direction.
+                fwd = (cur_rot * rest_rot.inv()).apply(toes_off)
+                yaw_cur = np.arctan2(fwd[1], fwd[0])
+                yaw_rest = np.arctan2(toes_off[1], toes_off[0])
+                yaw_rot = R.from_euler('Z', yaw_cur - yaw_rest)
+            else:
+                yaw_rot = R.identity()
+
+            scaled[toes_name] = (ankle_pos + yaw_rot.apply(toes_off), ankle_quat)
+            scaled[heel_name] = (ankle_pos + yaw_rot.apply(calcn_off), ankle_quat)
 
         return scaled
 
